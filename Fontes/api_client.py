@@ -27,6 +27,7 @@ import socket
 import getpass
 import datetime
 import threading
+import urllib.parse
 import urllib.request
 import urllib.error
 
@@ -92,6 +93,17 @@ def api_base():
     return _cfg()["base"]
 
 
+def url_codigos():
+    """Endpoint dos codigos 2FA (sistema 'auth'). Padrao: mesmo host da API, em
+    /auth/api/v1/codigos.php. Pode ser trocado pela chave 'codigos_url' do config.ini."""
+    cfg = common.carregar_config()
+    custom = str(cfg.get("codigos_url", "") or "").strip()
+    if custom:
+        return custom
+    p = urllib.parse.urlsplit(api_base())
+    return f"{p.scheme}://{p.netloc}/auth/api/v1/codigos.php"
+
+
 def agora_iso():
     """Data/hora local com fuso, ex.: 2026-10-16T08:30:00-03:00."""
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -117,9 +129,10 @@ def _mensagem_de(dados, padrao=""):
     return padrao
 
 
-def requisicao(metodo, caminho, dados=None, token=None, timeout=TIMEOUT):
-    """Faz a chamada HTTP e devolve o JSON (dict). Levanta ErroApi."""
-    url = api_base() + caminho
+def requisicao(metodo, caminho, dados=None, token=None, timeout=TIMEOUT, url_completa=None):
+    """Faz a chamada HTTP e devolve o JSON (dict). Levanta ErroApi.
+    url_completa: usa esta URL no lugar de api_base() + caminho."""
+    url = url_completa or (api_base() + caminho)
     if not url.lower().startswith("https://") and not _cfg()["http"]:
         raise ErroApi("A API precisa usar HTTPS.", 0)
 
@@ -270,6 +283,24 @@ def logout(token):
                    token=token, timeout=8)
     except ErroApi:
         pass
+
+
+# ---------------------------------------------------------------------------
+# Codigos 2FA (TOTP) do advogado de contexto do usuario
+# ---------------------------------------------------------------------------
+def listar_codigos(sessao):
+    """Codigos atuais das contas do advogado de contexto do usuario logado.
+    O servidor decide o advogado pela sessao; aqui nada e enviado alem do token.
+    Retorna {advogado:{id,nome,oab}, expira_em:int, contas:[{id,nome,codigo}]}.
+    Levanta ErroApi (401 = sessao invalida, 403 = usuario sem advogado)."""
+    if not sessao or not sessao.token:
+        raise ErroApi("Sem sessao ativa.", 401)
+    info = requisicao("GET", "", token=sessao.token, timeout=12,
+                      url_completa=url_codigos())
+    contas = [c for c in info.get("contas", []) if isinstance(c, dict)]
+    return {"advogado": info.get("advogado") or {},
+            "expira_em": int(info.get("expira_em") or 0),
+            "contas": contas}
 
 
 # ---------------------------------------------------------------------------

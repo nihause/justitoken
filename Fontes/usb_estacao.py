@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-usb_estacao.py - ESTACAO / CLIENTE (USB/IP)  -  JustiToken Estacao 3.0.3
+usb_estacao.py - ESTACAO / CLIENTE (USB/IP)  -  JustiToken Estacao
 
 v3.0.0 (16/10/2026): login na API JustiSoft, registro de auditoria, prazo de
 uso de 1 hora definido pela API e reconexao automatica so com autorizacao
@@ -17,7 +17,9 @@ Visual moderno com CustomTkinter.
 import os
 import sys
 import time
+import shutil
 import threading
+import subprocess
 import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,16 +37,13 @@ except Exception as e:  # pragma: no cover
 
 # ---- identidade da Estacao (common.py e o Servidor continuam intactos) ----
 APP_NAME = "JustiToken"
-VERSAO_ESTACAO = "3.0.3"
-DATA_VERSAO_ESTACAO = "16/10/2026"
 # Versao do Servidor com a qual esta Estacao conversa (protocolo da porta 3241).
-VERSAO_SERVIDOR_COMPATIVEL = common.VERSAO
+VERSAO_SERVIDOR_COMPATIVEL = common.VERSAO_PROTOCOLO
 common.APP_NAME = APP_NAME            # so neste processo (titulo, rodape, bandeja)
-common.VERSAO = VERSAO_ESTACAO
-common.DATA_VERSAO = DATA_VERSAO_ESTACAO
 
 import api_client as api      # noqa: E402
 import sessao as ss           # noqa: E402
+import codigos                # noqa: E402
 from tela_login import TelaLogin  # noqa: E402
 
 INTERVALO_VERIFICACAO_MS = 60000  # confere a cada 60s se os tokens ainda sao desta estacao
@@ -77,6 +76,15 @@ class AppEstacao(ctk.CTk):
         self._consulta_api_ok = True  # API oferece GET /token/autorizacao/<id>?
         self._tela_login = None
         self.bandeja = None
+        self._janela_codigos = None
+        # Atalhos de teclado dos codigos 2FA. Rodam em thread propria, entao tudo
+        # que tocam na interface volta pela fila do Tk (after).
+        self.atalhos = codigos.Atalhos(
+            lambda: self.sessao,
+            lambda m: self.after(0, lambda: self._notificar(m)),
+            lambda m, n="info": self.after(0, lambda: self.log(m, n)))
+        if common.IS_LINUX:
+            codigos.definir_area_da_janela(self._ler_area, self._gravar_area)
         self.protocol("WM_DELETE_WINDOW", self.encerrar)
         self._iniciar_autenticacao()
 
@@ -90,7 +98,7 @@ class AppEstacao(ctk.CTk):
             self._mostrar_login()
             return
         if bandeja.DISPONIVEL:
-            self.withdraw()  # como antes: inicia discreto; reaparece se precisar de login
+            self._ocultar()  # como antes: inicia discreto; reaparece se precisar de login
         self._mostrar_login("Verificando sessão salva...")
         self._tela_login.ocupado(True, "Verificando...")
 
@@ -171,11 +179,12 @@ class AppEstacao(ctk.CTk):
         self._montar_ui()
         self._ui_pronta = True
         self.after(300, self.verificar_cliente)
-        self.after(4000, lambda: atualizador.verificar_em_segundo_plano(self, self.log))
+        self.after(4000, lambda: atualizador.verificar_em_segundo_plano(self, self.log, "estacao"))
         self.after(INTERVALO_VERIFICACAO_MS, lambda: self._verificar_periodico(g))
         self.after(INTERVALO_TICK_MS, lambda: self._tick_autorizacoes(g))
         self.after(INTERVALO_PENDENTES_MS, lambda: self._ciclo_pendentes(g))
         self._configurar_bandeja(esconder=automatico)
+        self.atalhos.iniciar()
         if not automatico:
             self.mostrar_janela()
 
@@ -188,14 +197,20 @@ class AppEstacao(ctk.CTk):
             if bandeja.DISPONIVEL:
                 self.bandeja.iniciar()
         if bandeja.DISPONIVEL:
-            self.protocol("WM_DELETE_WINDOW", self.esconder_janela)
+            self.protocol("WM_DELETE_WINDOW", self._fechar_pelo_x)
             if esconder:
-                self.withdraw()  # inicia minimizado na bandeja
+                self._ocultar()  # inicia minimizado na bandeja
         else:
             self.protocol("WM_DELETE_WINDOW", self.encerrar)
 
     def _notificar(self, msg):
-        """Balao do Windows pelo icone da bandeja (se disponivel)."""
+        """Balao do sistema (icone da bandeja no Windows, notify-send no Linux)."""
+        if common.IS_LINUX and shutil.which("notify-send"):
+            try:
+                subprocess.Popen(["notify-send", common.APP_NAME, msg])
+                return
+            except Exception:
+                pass
         try:
             if self.bandeja and self.bandeja.icone:
                 self.bandeja.icone.notify(msg, common.APP_NAME)
@@ -208,9 +223,88 @@ class AppEstacao(ctk.CTk):
         self.focus_force()
 
     def esconder_janela(self):
-        self.withdraw()
+        self._ocultar()
+
+    def _ocultar(self):
+        # No Linux nem todo ambiente mostra icone na bandeja (ex.: GNOME): sumir
+        # com a janela deixaria o programa inalcancavel, entao so minimiza.
+        if bandeja.CONFIAVEL:
+            self.withdraw()
+        else:
+            self.iconify()
+
+    def _fechar_pelo_x(self):
+        if bandeja.CONFIAVEL:
+            self.withdraw()
+        elif messagebox.askyesno(common.APP_NAME, "Encerrar o programa?\n\n(Nao = apenas minimizar)"):
+            self.encerrar()
+        else:
+            self.iconify()
+
+    def procurar_atualizacao(self):
+        atualizador.verificar_em_segundo_plano(self, self.log, "estacao", manual=True)
+
+    # Linux sem wl-copy/xclip: usa a area de transferencia da janela. Sao chamadas
+    # por outras threads, entao o trabalho vai para a fila do Tk e espera a resposta.
+    def _na_tela(self, funcao):
+        if threading.current_thread() is threading.main_thread():
+            return funcao()
+        pronto, caixa = threading.Event(), []
+
+        def _f():
+            try:
+                caixa.append(funcao())
+            finally:
+                pronto.set()
+        self.after(0, _f)
+        pronto.wait(3)
+        return caixa[0] if caixa else None
+
+    def _gravar_area(self, texto):
+        def _f():
+            self.clipboard_clear()
+            self.clipboard_append(texto)
+            return True
+        return self._na_tela(_f)
+
+    def _ler_area(self):
+        return self._na_tela(self.clipboard_get)
+
+    # ---- nome de quem esta usando ----------------------------------------
+    def _meu_nome(self):
+        s = self.sessao
+        if not s:
+            return ""
+        return eng.limpar_nome_usuario(s.usuario.get("login") or s.nome).upper()
+
+    def _texto_em_uso(self, extra, info):
+        """Frase de quem esta com o dispositivo, e a cor."""
+        if extra.get("cliente") == info.get("voce"):
+            return (f"● {self._meu_nome() or 'Você'} está usando o dispositivo "
+                    "(esta estação)", common.COR_DESTAQUE)
+        quem = extra.get("usuario") or extra.get("cliente") or "Outra estação"
+        return f"● {quem} está usando o dispositivo", common.COR_AVISO
+
+    def abrir_codigos(self):
+        """Janela dos codigos 2FA do advogado de contexto (uma so por vez)."""
+        if not self.sessao:
+            return
+        j = self._janela_codigos
+        if j is not None and j.winfo_exists():
+            j.deiconify()
+            j.lift()
+            j.focus_force()
+            return
+        from tela_codigos import JanelaCodigos
+        self._janela_codigos = JanelaCodigos(self, self.atalhos)
+        self._janela_codigos.lift()
+        self._janela_codigos.focus_force()
 
     def encerrar(self):
+        try:
+            self.atalhos.parar()
+        except Exception:
+            pass
         try:
             if self.bandeja:
                 self.bandeja.parar()
@@ -237,6 +331,10 @@ class AppEstacao(ctk.CTk):
                       font=(common.FONTE, 12),
                       fg_color=common.COR_PAINEL, hover_color=common.COR_ERRO,
                       command=self.sair_da_conta).pack(side="right")
+        ctk.CTkButton(caixa_usr, text="🔐 Códigos 2FA", width=120, height=30,
+                      font=(common.FONTE, 12), fg_color=common.COR_DESTAQUE,
+                      hover_color=common.COR_DESTAQUE2,
+                      command=self.abrir_codigos).pack(side="right", padx=(0, 8))
         ctk.CTkButton(caixa_usr, text="Trocar usuário", width=112, height=30,
                       font=(common.FONTE, 12), fg_color=common.COR_PAINEL,
                       hover_color=common.COR_DESTAQUE2,
@@ -319,7 +417,7 @@ class AppEstacao(ctk.CTk):
                      font=(common.FONTE, 14, "bold"),
                      text_color=common.COR_TEXTO).pack(anchor="w", padx=26, pady=(6, 0))
         self.lista_remota = ctk.CTkScrollableFrame(self, fg_color=common.COR_PAINEL,
-                                                   corner_radius=16, height=180)
+                                                   corner_radius=16, height=112)
         self.lista_remota.pack(fill="both", expand=True, padx=24, pady=(4, 6))
 
         # Lista de anexados
@@ -332,16 +430,22 @@ class AppEstacao(ctk.CTk):
                       fg_color=common.COR_FUNDO, hover_color=common.COR_DESTAQUE2,
                       command=self._verificar_agora).pack(side="right")
         self.lista_anexada = ctk.CTkScrollableFrame(self, fg_color=common.COR_PAINEL,
-                                                    corner_radius=16, height=120)
+                                                    corner_radius=16, height=118)
         self.lista_anexada.pack(fill="both", expand=True, padx=24, pady=(4, 6))
 
         # Log
-        self.caixa_log = ctk.CTkTextbox(self, height=100, font=(common.FONTE_MONO, 12),
+        self.caixa_log = ctk.CTkTextbox(self, height=56, font=(common.FONTE_MONO, 12),
                                         fg_color="#0b0f18",
                                         text_color=common.COR_TEXTO_FRACO,
                                         corner_radius=12)
-        self.caixa_log.pack(fill="x", padx=24, pady=(0, 8))
+        # reserva o lugar antes das listas, que ficam com o que sobrar
+        self.caixa_log.pack(fill="x", padx=24, pady=(0, 8), side="bottom",
+                            before=self.painel)
         self.caixa_log.configure(state="disabled")
+        # a barra de rolagem do customtkinter exige 200 px de altura e por causa
+        # disso empurrava o historico para fora da janela
+        for lista in (self.lista_remota, self.lista_anexada):
+            lista._scrollbar.configure(height=0)
 
     # ---- logica -----------------------------------------------------------
     def _salvar_auto(self):
@@ -385,9 +489,13 @@ class AppEstacao(ctk.CTk):
         self.log(f"Auto-conectar: anexando {len(validos)} dispositivo(s) autorizado(s) "
                  f"de {servidor}...", "info")
 
+        eu = self._meu_nome()
+
         def _t():
             for b in validos:
                 ok, msg = eng.anexar(servidor, b)
+                if ok:
+                    eng.anunciar_uso(servidor, b, eu)
                 a = self._autorizacoes.get((servidor, b))
                 self._evento(api.EV_RECONEXAO, "SUCESSO" if ok else "FALHA",
                              a.dispositivo() if a else self._dispositivo(servidor, b),
@@ -549,10 +657,8 @@ class AppEstacao(ctk.CTk):
         if extra:
             if not extra.get("em_uso"):
                 estado, cor = "● livre", common.COR_SUCESSO
-            elif extra.get("cliente") == info.get("voce"):
-                estado, cor = "● em uso por ESTA estação", common.COR_DESTAQUE
             else:
-                estado, cor = f"● em uso por {extra.get('cliente')}", common.COR_AVISO
+                estado, cor = self._texto_em_uso(extra, info)
             ctk.CTkLabel(esq, text=estado, font=(common.FONTE, 11, "bold"),
                          text_color=cor, anchor="w").pack(anchor="w")
 
@@ -601,8 +707,11 @@ class AppEstacao(ctk.CTk):
             def _prog(txt):
                 self.after(0, lambda: self.log(txt, "info"))
 
+            eu = self._meu_nome()
             ok, msg, tomou = eng.tomar_dispositivo(
                 servidor, busid, progresso=_prog, forcar_antes=forcar_antes)
+            if ok:  # o Servidor passa a mostrar o nome em vez do IP
+                eng.anunciar_uso(servidor, busid, eu)
 
             # 3) registra o resultado
             self._evento(api.EV_ANEXADO if ok else api.EV_FALHA_ANEXO,
@@ -726,6 +835,10 @@ class AppEstacao(ctk.CTk):
     def _checar_posse(self, principal=""):
         """Roda em thread (sem mexer na interface)."""
         anex = eng.listar_anexados()
+        eu = self._meu_nome()
+        for a in anex:  # reavisa: o servidor pode ter sido reiniciado
+            if a["servidor"] and a["busid"] and a["busid"] not in self._em_andamento:
+                eng.anunciar_uso(a["servidor"], a["busid"], eu)
         infos = {}
         for srv in {a["servidor"] for a in anex if a["servidor"]}:
             infos[srv] = eng.consultar_servidor(srv)
@@ -745,7 +858,7 @@ class AppEstacao(ctk.CTk):
             if d.get("cliente") != info.get("voce"):
                 if eng.eh_admin():
                     eng.desanexar(a["porta"])  # limpa a porta local sem UAC
-                perdidos.append((a, d.get("cliente") or ""))
+                perdidos.append((a, d.get("usuario") or d.get("cliente") or ""))
 
         anex_depois = eng.listar_anexados() if perdidos else anex
         self.after(0, lambda: self._fim_checar_posse(infos, perdidos, anex_depois))
@@ -795,7 +908,7 @@ class AppEstacao(ctk.CTk):
                                                      a.get("servidor", ""))
                       ).pack(side="right", padx=14, pady=10)
         esq = ctk.CTkFrame(cartao, fg_color="transparent")
-        esq.pack(side="left", fill="x", expand=True, padx=14, pady=10)
+        esq.pack(side="left", fill="x", expand=True, padx=14, pady=6)
         desc = a["descricao"] or "Dispositivo USB"
         nome = self._nome_de(a["servidor"], a["busid"])
         ctk.CTkLabel(esq, text=nome or desc, font=(common.FONTE, 14, "bold"),
@@ -804,11 +917,16 @@ class AppEstacao(ctk.CTk):
         if nome:
             sub += f"   •   {desc}"
         ctk.CTkLabel(esq, text=sub, font=(common.FONTE, 11),
-                     text_color=common.COR_TEXTO_FRACO, anchor="w").pack(anchor="w")
+                     text_color=common.COR_TEXTO_FRACO, anchor="w", height=18
+                     ).pack(anchor="w")
+        if self._meu_nome():
+            ctk.CTkLabel(esq, text=f"● {self._meu_nome()} está usando o dispositivo",
+                         font=(common.FONTE, 12, "bold"), text_color=common.COR_DESTAQUE,
+                         anchor="w", height=20).pack(anchor="w")
         # tempo restante da autorizacao (atualizado a cada segundo)
         chave = (a["servidor"], a["busid"])
         lbl = ctk.CTkLabel(esq, text="", font=(common.FONTE, 11, "bold"),
-                           text_color=common.COR_TEXTO_FRACO, anchor="w")
+                           text_color=common.COR_TEXTO_FRACO, anchor="w", height=18)
         lbl.pack(anchor="w")
         self._lbl_tempo[chave] = lbl
         self._atualizar_lbl_tempo(chave, lbl)
@@ -1119,6 +1237,12 @@ class AppEstacao(ctk.CTk):
         # para todos os ciclos e desmonta a interface principal
         self._geracao += 1
         self._ui_pronta = False
+        self.atalhos.parar()
+        try:
+            if self._janela_codigos is not None and self._janela_codigos.winfo_exists():
+                self._janela_codigos._fechar()
+        except Exception:
+            pass
         self.sessao = None
         self._autorizacoes = {}
         ss.apagar_sessao()
@@ -1128,7 +1252,7 @@ class AppEstacao(ctk.CTk):
             except Exception:
                 pass
         if bandeja.DISPONIVEL:
-            self.protocol("WM_DELETE_WINDOW", self.esconder_janela)
+            self.protocol("WM_DELETE_WINDOW", self._fechar_pelo_x)
         self._mostrar_login(mensagem or "Você saiu da conta.")
         self.mostrar_janela()
 
@@ -1190,4 +1314,9 @@ class AppEstacao(ctk.CTk):
 
 
 if __name__ == "__main__":
+    if "--autoteste" in sys.argv:
+        sys.exit(atualizador.autoteste())
+    if "--codigo" in sys.argv:  # Linux: usado por atalho de teclado do sistema
+        i = sys.argv.index("--codigo")
+        sys.exit(codigos.pedir_ao_programa_aberto(" ".join(sys.argv[i + 1:])))
     AppEstacao().mainloop()

@@ -2,20 +2,21 @@
 """
 versao_exe.py - Gera o recurso de versao do Windows para os .exe (usado pelos .spec).
 
-A versao vem de common.VERSAO, entao basta mudar la e recompilar: o numero
-aparece em Propriedades > Detalhes do usb-servidor.exe / usb-estacao.exe.
+A versao vem do arquivo VERSION (raiz do projeto), o mesmo que o atualizador
+usa: basta mudar la e recompilar.
 """
 
 import os
 import re
 
 
-def arquivo_versao(pasta, nome_exe, descricao):
+def arquivo_versao(pasta, nome_exe, descricao, nome_app=None):
     with open(os.path.join(pasta, "common.py"), encoding="utf-8") as f:
         fonte = f.read()
-    versao = re.search(r'^VERSAO\s*=\s*"([^"]+)"', fonte, re.M).group(1)
+    with open(os.path.join(pasta, "..", "VERSION"), encoding="utf-8") as f:
+        versao = f.read().strip()
     empresa = re.search(r'^EMPRESA\s*=\s*"([^"]+)"', fonte, re.M).group(1)
-    app = re.search(r'^APP_NAME\s*=\s*"([^"]+)"', fonte, re.M).group(1)
+    app = nome_app or re.search(r'^APP_NAME\s*=\s*"([^"]+)"', fonte, re.M).group(1)
     nums = ([int(x) for x in versao.split(".")] + [0, 0, 0, 0])[:4]
     tupla = "(%d, %d, %d, %d)" % tuple(nums)
 

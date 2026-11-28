@@ -47,11 +47,12 @@ class AppServidor(ctk.CTk):
         self.configure(fg_color=common.COR_FUNDO)
 
         self.linhas = {}  # busid -> widgets
+        self._usuarios = {}  # busid -> (ip da estacao, usuario logado nela)
         self._ip = common.ip_local()
         self._n_compartilhados = 0
         self._montar_ui()
         self.after(300, self.verificar_motor)
-        self.after(4000, lambda: atualizador.verificar_em_segundo_plano(self, self.log))
+        self.after(4000, lambda: atualizador.verificar_em_segundo_plano(self, self.log, "servidor"))
         self.after(500, self._iniciar_controle)
         self.after(60000, self._atualizar_periodico)
         self._configurar_bandeja()
@@ -62,8 +63,8 @@ class AppServidor(ctk.CTk):
             self, "JustiToken - Servidor", cor=common.COR_SUCESSO, tipo="servidor")
         if bandeja.DISPONIVEL:
             self.bandeja.iniciar()
-            self.protocol("WM_DELETE_WINDOW", self.esconder_janela)
-            self.withdraw()  # inicia minimizado na bandeja
+            self.protocol("WM_DELETE_WINDOW", self._fechar_pelo_x)
+            self._ocultar()  # inicia minimizado na bandeja
         else:
             self.protocol("WM_DELETE_WINDOW", self.encerrar)
 
@@ -74,7 +75,27 @@ class AppServidor(ctk.CTk):
         self.atualizar_lista()
 
     def esconder_janela(self):
-        self.withdraw()
+        self._ocultar()
+
+    def _ocultar(self):
+        # No Linux nem todo ambiente mostra icone na bandeja (ex.: GNOME): sumir
+        # com a janela deixaria o programa inalcancavel, entao so minimiza.
+        if bandeja.CONFIAVEL:
+            self.withdraw()
+        else:
+            self.iconify()
+
+    def _fechar_pelo_x(self):
+        if bandeja.CONFIAVEL:
+            self.withdraw()
+        elif messagebox.askyesno(common.APP_NAME, "Encerrar o servidor? Os tokens deixam "
+                                 "de ser atendidos.\n\n(Nao = apenas minimizar)"):
+            self.encerrar()
+        else:
+            self.iconify()
+
+    def procurar_atualizacao(self):
+        atualizador.verificar_em_segundo_plano(self, self.log, "servidor", manual=True)
 
     def encerrar(self):
         try:
@@ -274,10 +295,14 @@ class AppServidor(ctk.CTk):
         cartao = ctk.CTkFrame(self.lista, fg_color=common.COR_FUNDO, corner_radius=12)
         cartao.pack(fill="x", padx=8, pady=6)
 
+        quem = ""  # linha propria: ao lado dos botoes a frase ficaria cortada
         if d["compartilhado"]:
             estado_txt, cor = "● compartilhado", common.COR_SUCESSO
             if d["em_uso"]:
-                estado_txt += f"  •  em uso por {d['cliente']}"
+                usuario = self._usuario_de(d["busid"], d["cliente"])
+                # sem nome (estacao de versao antiga) so da para saber o IP
+                quem = (f"👤 {usuario} está usando o dispositivo" if usuario else
+                        f"👤 em uso por {d['cliente'] or 'outra estação'}")
                 cor = common.COR_AVISO
             else:
                 estado_txt += "  •  livre"
@@ -319,6 +344,10 @@ class AppServidor(ctk.CTk):
                      text_color=common.COR_TEXTO_FRACO, anchor="w").pack(anchor="w")
         ctk.CTkLabel(esq, text=estado_txt, font=(common.FONTE, 11, "bold"),
                      text_color=cor, anchor="w").pack(anchor="w")
+        if quem:
+            ctk.CTkLabel(esq, text=quem, font=(common.FONTE, 12, "bold"),
+                         text_color=cor, anchor="w", justify="left",
+                         wraplength=290).pack(anchor="w")
 
     def _renomear(self, d, nome_atual=""):
         atual = f"\nNome atual: {nome_atual}" if nome_atual else ""
@@ -407,6 +436,30 @@ class AppServidor(ctk.CTk):
                                  args=(conn, addr), daemon=True).start()
         threading.Thread(target=_serv, daemon=True).start()
 
+    # ---- quem esta usando -------------------------------------------------
+    @staticmethod
+    def _mesmo_ip(a, b):
+        limpo = lambda ip: str(ip or "").lower().replace("::ffff:", "").strip("[]")
+        return limpo(a) == limpo(b)
+
+    def _usuario_de(self, busid, ip_cliente):
+        """Nome anunciado pela estacao que esta com o busid. So vale se o IP
+        confere (no Linux o IP pode nao ser conhecido)."""
+        registro = self._usuarios.get(busid)
+        if registro and (not ip_cliente or self._mesmo_ip(registro[0], ip_cliente)):
+            return registro[1]
+        return ""
+
+    def _registrar_usuario(self, busid, ip, usuario):
+        if self._usuarios.get(busid) == (ip, usuario):
+            return
+        self._usuarios[busid] = (ip, usuario)
+
+        def _f():
+            self.log(f"{usuario} esta usando o dispositivo {busid}.", "info")
+            self.atualizar_lista()
+        self.after(0, _f)
+
     def _info_json(self, ip_estacao):
         nomes = common.carregar_nomes()
         dispositivos = []
@@ -426,8 +479,9 @@ class AppServidor(ctk.CTk):
                 "descricao": d["descricao"],
                 "em_uso": d["em_uso"],
                 "cliente": cliente,
+                "usuario": self._usuario_de(d["busid"], cliente) if d["em_uso"] else "",
             })
-        return json.dumps({"app": common.APP_NAME, "versao": common.VERSAO,
+        return json.dumps({"app": common.APP_NAME, "versao": common.VERSAO_PROTOCOLO,
                            "voce": ip_estacao, "dispositivos": dispositivos},
                           ensure_ascii=False)
 
@@ -438,6 +492,10 @@ class AppServidor(ctk.CTk):
             partes = dados.split()
             if len(partes) == 1 and partes[0].upper() == "INFO":
                 conn.sendall((self._info_json(addr[0]) + "\n").encode("utf-8"))
+            elif len(partes) >= 3 and partes[0].upper() == "USUARIO":
+                usuario = eng.limpar_nome_usuario(dados.split(None, 2)[2])
+                self._registrar_usuario(partes[1][:32], addr[0], usuario)
+                conn.sendall(b"OK\n")
             elif len(partes) == 2 and partes[0].upper() == "FORCAR":
                 busid = partes[1]
                 self.after(0, lambda: self.log(
@@ -484,4 +542,6 @@ class AppServidor(ctk.CTk):
 
 
 if __name__ == "__main__":
+    if "--autoteste" in sys.argv:
+        sys.exit(atualizador.autoteste())
     AppServidor().mainloop()

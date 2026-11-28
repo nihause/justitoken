@@ -18,10 +18,11 @@ import configparser
 # ---------------------------------------------------------------------------
 APP_NAME = "Nihause Token"
 
-# Controle de versao: aumente a cada nova compilacao distribuida.
-# O Servidor informa a versao dele para as Estacoes, que avisam se for diferente.
-VERSAO = "2.0.0"
-DATA_VERSAO = "13/09/2026"
+# Versao do PROTOCOLO Servidor <-> Estacao (porta 3241). O Servidor informa
+# esta versao e as Estacoes avisam se for diferente. So mude se o protocolo mudar.
+# A versao do PROGRAMA e a do arquivo VERSION (veja versao_pacote, no fim).
+VERSAO_PROTOCOLO = "2.0.0"
+DATA_VERSAO = "28/11/2026"
 
 EMPRESA = "JustiSoft"
 URL_DOWNLOADS = "https://justisoft.com.br/downloads/"
@@ -92,6 +93,20 @@ if not _pasta_gravavel(PASTA_BASE):
 CONFIG_PATH  = os.path.join(PASTA_BASE, "config.ini")
 
 
+def versao_pacote():
+    """Versao do programa (arquivo VERSION). No .exe ele vai embutido."""
+    for arq in (caminho_recurso("VERSION"),
+                os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "VERSION")):
+        try:
+            with open(arq, encoding="utf-8") as f:
+                v = f.read().strip()
+            if v:
+                return v
+        except Exception:
+            pass
+    return "0.0.0"
+
+
 def aplicar_icone(janela, nome):
     """Icone da janela: .ico no Windows; no Linux (X11) usa a imagem via PIL."""
     arq = caminho_recurso("assets", "icones", nome + ".ico")
@@ -108,6 +123,9 @@ def caminho_recurso(*partes):
     """Retorna um recurso tanto no fonte quanto dentro do executavel."""
     raiz = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(raiz, *partes)
+
+
+VERSAO = versao_pacote()
 
 
 # ---------------------------------------------------------------------------

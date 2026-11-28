@@ -19,6 +19,9 @@ try:
 except Exception:
     DISPONIVEL = False
 
+# So no Windows da para confiar que o icone aparece; no Linux depende do ambiente.
+CONFIAVEL = DISPONIVEL and common.IS_WIN
+
 
 def _criar_imagem(cor="#3b82f6", tipo="estacao"):
     """Carrega o icone do papel do app; mantem um desenho simples como reserva."""
@@ -60,6 +63,8 @@ class Bandeja:
         menu = pystray.Menu(
             pystray.MenuItem("Abrir", self._abrir, default=True),
             pystray.MenuItem(f"Versão {common.VERSAO}", lambda *_: None, enabled=False),
+            pystray.MenuItem("Procurar atualização",
+                             lambda *_: self.app.after(0, self.app.procurar_atualizacao)),
             pystray.MenuItem("JustiSoft - downloads gratuitos",
                              lambda *_: webbrowser.open(common.URL_DOWNLOADS)),
             pystray.Menu.SEPARATOR,

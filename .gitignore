@@ -22,6 +22,12 @@
 !usb-servidor.bat
 !usb-servidor.sh
 !usb-servidor.vbs
+!usb-codigo.sh
+
+# Testes e publicacao automatica das versoes
+!.github/
+!.github/workflows/
+!.github/workflows/*.yml
 
 # Codigo-fonte
 !Fontes/

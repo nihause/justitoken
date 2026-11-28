@@ -30,6 +30,16 @@ acha() {
     return 1
 }
 
+# O usbip grava em /var/run/vhci_hcd "qual porta veio de qual servidor" em uma
+# pasta que so o root le. Sem liberar a leitura, o "usbip port" do usuario comum
+# nao mostra servidor nem busid, e a Estacao se perde. Sao so IP e busid.
+liberar_leitura_portas() {
+    [ -d /var/run/vhci_hcd ] || return 0
+    chmod 755 /var/run/vhci_hcd 2>/dev/null
+    chmod 644 /var/run/vhci_hcd/port* 2>/dev/null
+    return 0
+}
+
 servidor_preparar() {
     modprobe usbip-core 2>/dev/null
     modprobe usbip-host || { echo "modulo usbip-host indisponivel neste kernel" >&2; exit 3; }
@@ -62,7 +72,10 @@ case "$acao" in
         valida_host "${1:-}"; valida_busid "${2:-}"
         modprobe vhci-hcd || { echo "modulo vhci-hcd indisponivel neste kernel" >&2; exit 3; }
         u=$(acha usbip) || { echo "usbip nao instalado" >&2; exit 4; }
-        "$u" attach -r "$1" -b "$2" ;;
+        "$u" attach -r "$1" -b "$2"
+        rc=$?
+        liberar_leitura_portas
+        exit $rc ;;
     detach)
         valida_porta "${1:-}"
         u=$(acha usbip) || { echo "usbip nao instalado" >&2; exit 4; }

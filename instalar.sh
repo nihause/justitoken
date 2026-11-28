@@ -13,15 +13,46 @@ pausa() { echo; read -r -p "Enter para continuar..." _; }
 
 passo_deps() {
     echo "Instalando Python, Tk e bibliotecas (interface)..."
-    if   command -v apt-get >/dev/null; then sudo apt-get install -y python3 python3-venv python3-tk gir1.2-ayatanaappindicator3-0.1 gvfs-backends 2>/dev/null || sudo apt-get install -y python3 python3-venv python3-tk gvfs-backends
-    elif command -v dnf >/dev/null;     then sudo dnf install -y python3 python3-tkinter gvfs-fuse
-    elif command -v pacman >/dev/null;  then sudo pacman -S --needed --noconfirm python tk gvfs
-    elif command -v zypper >/dev/null;  then sudo zypper install -y python3 python3-tk gvfs-backends
+    if command -v apt-get >/dev/null; then
+        sudo apt-get install -y python3 python3-venv python3-tk gvfs-backends || return
+        # extras um a um: um nome que a distribuicao nao tenha nao derruba os outros
+        for p in gir1.2-ayatanaappindicator3-0.1 xclip wl-clipboard libnotify-bin; do
+            sudo apt-get install -y "$p" || echo "(aviso: pacote opcional $p nao instalado)"
+        done
+    elif command -v dnf >/dev/null; then
+        sudo dnf install -y python3 python3-tkinter gvfs-fuse || return
+        for p in xclip wl-clipboard libnotify; do sudo dnf install -y "$p" || true; done
+    elif command -v pacman >/dev/null; then
+        sudo pacman -S --needed --noconfirm python tk gvfs xclip wl-clipboard libnotify
+    elif command -v zypper >/dev/null; then
+        sudo zypper install -y python3 python3-tk gvfs-backends || return
+        for p in xclip wl-clipboard libnotify-tools; do sudo zypper install -y "$p" || true; done
     else echo "Gerenciador de pacotes nao reconhecido: instale python3, tkinter e venv manualmente."; fi
     # --system-site-packages: deixa o venv enxergar pacotes do sistema (ex.: appindicator da bandeja)
     python3 -m venv --system-site-packages "$VENV" || { echo "Falha ao criar o ambiente virtual."; return; }
     "$VENV/bin/pip" install --upgrade pip
-    "$VENV/bin/pip" install -r "$FONTES/requirements.txt" && echo "Bibliotecas instaladas em $VENV"
+    "$VENV/bin/pip" install -r "$FONTES/requirements.txt" && echo "Bibliotecas instaladas em $VENV" \
+        && criar_menu
+}
+
+# Atalhos no menu de aplicativos do usuario (sem root)
+criar_menu() {
+    local pasta="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$pasta"
+    local p nome
+    for p in estacao servidor; do
+        [ "$p" = estacao ] && nome="JustiToken Estacao" || nome="JustiToken Servidor"
+        cat > "$pasta/justitoken-$p.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$nome
+Exec="$RAIZ/usb-$p.sh"
+Terminal=false
+Categories=Utility;
+EOF
+    done
+    chmod +x "$RAIZ"/*.sh
+    echo "Atalhos criados no menu de aplicativos."
 }
 
 passo_motor() {
@@ -76,7 +107,7 @@ while true; do
   [1] Instalar Python/Tk e bibliotecas (1x por PC)
   --- Passo 2 ---
   [2] Instalar o motor USB/IP (pacote usbip + modulos do kernel)
-  [3] (opcional) Nao pedir senha a cada acao USB (sudoers restrito)
+  [3] (recomendado) Nao pedir senha a cada acao USB (sudoers restrito)
   --- Passo 3 ---
   [4] Este PC sera SERVIDOR (inicia com a sessao)
   [5] Este PC sera ESTACAO  (inicia com a sessao)

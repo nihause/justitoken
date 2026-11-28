@@ -594,6 +594,27 @@ def consultar_servidor(servidor, timeout=8):
     return dados
 
 
+def limpar_nome_usuario(nome):
+    """Nome mostrado nas telas: uma linha so, sem caracteres de controle."""
+    texto = "".join(c if c.isprintable() else " " for c in str(nome or ""))
+    return " ".join(texto.split())[:40]
+
+
+def anunciar_uso(servidor, busid, usuario, timeout=8):
+    """Conta ao SERVIDOR quem (usuario logado) esta usando este busid, para as
+    telas mostrarem o nome em vez do IP. Servidor antigo nao conhece o comando
+    e responde erro: segue tudo como antes. Retorna True se ele registrou."""
+    usuario = limpar_nome_usuario(usuario)
+    if not usuario:
+        return False
+    try:
+        with socket.create_connection((servidor, PORTA_CONTROLE), timeout=timeout) as s:
+            s.sendall(f"USUARIO {busid} {usuario}\n".encode("utf-8"))
+            return s.recv(64).strip().upper() == b"OK"
+    except Exception:
+        return False
+
+
 def pedir_forcar(servidor, busid, timeout=150):
     """
     Pede ao SERVIDOR (canal de controle, porta 3241) que solte o dispositivo,
