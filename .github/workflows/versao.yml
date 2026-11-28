@@ -21,16 +21,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip xdotool
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip
       - run: pip install -r Fontes/requirements.txt
       - run: bash -n instalar.sh atualizar.sh usb-estacao.sh usb-servidor.sh usb-codigo.sh && sh -n Fontes/scripts/justitoken-priv.sh
       - run: python Fontes/tests/ci.py python Fontes/tests/test_linux.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_atualizador.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_usuario.py
       - run: python Fontes/tests/ci.py xvfb-run -a python Fontes/tests/linux_real.py
-      - name: Diagnostico X11
-        if: always()
-        run: python Fontes/tests/ci.py xvfb-run -a bash -c 'python Fontes/tests/diag_x11.py; exit 1'
       - name: Pacote gerado abre depois de extraido
         run: |
           python Fontes/compilar.py --so-pacotes --saida /tmp/inst

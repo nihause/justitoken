@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Teste num Linux DE VERDADE (precisa de um X, ex.: xvfb-run, xclip e xdotool).
+"""Teste num Linux DE VERDADE (precisa de um X, ex.: xvfb-run, e do xclip).
 Confere o que os testes simulados nao alcancam: janelas, copia, teclas globais,
 o socket do atalho do sistema e a reabertura depois de atualizar.
     xvfb-run -a python Fontes/tests/linux_real.py
@@ -44,6 +44,22 @@ def clipboard():
     return p.stdout
 
 
+def apertar(*teclas):
+    """Aperta as teclas pelo XTEST usando o codigo real de cada uma, como um
+    teclado de verdade. (O xdotool troca o mapa do teclado e usa um codigo
+    provisorio no Xvfb, o que nao representa o uso real.)"""
+    from Xlib import X, XK, display
+    from Xlib.ext import xtest
+    d = display.Display()
+    codigos_x = [d.keysym_to_keycode(XK.string_to_keysym(t)) for t in teclas]
+    for c in codigos_x:
+        xtest.fake_input(d, X.KeyPress, c)
+    for c in reversed(codigos_x):
+        xtest.fake_input(d, X.KeyRelease, c)
+    d.sync()
+    d.close()
+
+
 # 1) area de transferencia
 conferir("copiar codigo (xclip)", codigos.copiar("123456") and clipboard() == "123456")
 codigos._limpar_se_igual("123456")
@@ -57,11 +73,14 @@ atalhos = codigos.Atalhos(lambda: None, lambda m: None, lambda m, n="info": prin
 atalhos._acionar = lambda atalho, conta: acionados.append(conta)
 atalhos.iniciar()
 try:
-    subprocess.run(["xdotool", "key", "ctrl+F10"], check=True)
+    apertar("Control_L", "F10")
     conferir("tecla Ctrl+F10 capturada", esperar(lambda: "PROJUDI" in acionados))
-    subprocess.run(["xdotool", "key", "F12"], check=True)
+    apertar("F12")
     conferir("tecla F12 capturada", esperar(lambda: "EPROC" in acionados))
     acionados.clear()
+    apertar("Shift_L", "F12")  # combinacao nao cadastrada nao pode acionar nada
+    time.sleep(1)
+    conferir("Shift+F12 nao aciona", not acionados)
     cod = subprocess.run(["bash", os.path.join(FONTES, "..", "usb-codigo.sh"), "PJE", "TJSC"],
                          timeout=30).returncode
     conferir("usb-codigo.sh fala com o programa aberto",
