@@ -92,23 +92,27 @@ finally:
 conferir("socket removido ao fechar", not os.path.exists(codigos.caminho_socket()))
 conferir("sem programa aberto o atalho avisa", codigos.pedir_ao_programa_aberto("X") == 2)
 
-# 3) as duas janelas abrem de verdade
-for modulo, classe in (("usb_servidor", "AppServidor"), ("usb_estacao", "AppEstacao")):
+# 3) a janela unica abre de verdade, com o modo servidor desligado e ligado
+for ligado in (False, True):
+    common.salvar_config({"modo_servidor": ligado, "atalhos_codigos": ""})
     roteiro = (f"import sys; sys.path.insert(0, {FONTES!r}); import usbip_engine as e, "
-               f"atualizador as a; e.PORTA_CONTROLE = 39241; "
-               f"a.verificar_em_segundo_plano = lambda *x, **k: None; import {modulo} as m; "
-               f"app = m.{classe}(); app.after(5000, lambda: (print('abriu'), app.destroy())); "
-               f"app.mainloop()")
+               "atualizador as a; e.PORTA_CONTROLE = 39241; "
+               "a.verificar_em_segundo_plano = lambda *x, **k: None; import justitoken as j; "
+               "app = j.JustiToken(); "
+               "app.after(2000, lambda: app.exibir_aba('servidor')); "
+               "app.after(4000, lambda: app.exibir_aba('estacao')); "
+               "app.after(6000, lambda: (print('abriu', app.paineis['servidor'].ativo, "
+               "app.paineis['servidor']._controle_ok), app.encerrar())); app.mainloop()")
     p = subprocess.run([sys.executable, "-c", roteiro], capture_output=True, text=True,
                        timeout=90)
     # sem bandeja no ambiente (como aqui e no GNOME) o pystray reclama no stderr;
     # o que nao pode haver e a janela nao abrir ou um erro na interface
-    ok = (p.returncode == 0 and "abriu" in p.stdout
+    ok = (p.returncode == 0 and f"abriu {ligado} {ligado}" in p.stdout
           and "Exception in Tkinter callback" not in p.stderr)
-    conferir(f"janela do {classe} abre", ok)
+    conferir(f"janela abre, modo servidor {'ligado' if ligado else 'desligado'}", ok)
     if not ok:
-        print(p.stderr[-2000:])
-for modulo in ("usb_servidor.py", "usb_estacao.py"):
+        print(p.stdout[-500:], p.stderr[-2000:])
+for modulo in ("justitoken.py", "usb_servidor.py", "usb_estacao.py"):
     r = subprocess.run([sys.executable, os.path.join(FONTES, modulo), "--autoteste"],
                        timeout=60).returncode
     conferir(f"{modulo} --autoteste", r == 0)

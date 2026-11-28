@@ -9,8 +9,7 @@ Como funciona
   vai embutido dentro do proprio executavel.
 - Verificar: pergunta ao GitHub qual e a ultima Release publicada. So oferece
   atualizacao se ela for mais nova E tiver o pacote deste sistema:
-      Windows, .exe da Estacao   -> JustiToken-Estacao-Windows.exe
-      Windows, .exe do Servidor  -> JustiToken-Servidor-Windows.exe
+      Windows, .exe              -> JustiToken-Windows.exe
       Linux (codigo-fonte)       -> JustiToken-Linux.tar.gz
       Windows (codigo-fonte)     -> JustiToken-Windows-fontes.zip
 - Todo download e conferido pelo SHA-256 publicado em SHA256SUMS.txt.
@@ -61,8 +60,7 @@ HOSTS_DOWNLOAD = ("github.com",)
 SOMENTE_HTTPS = True
 
 ARQ_SOMAS = "SHA256SUMS.txt"
-PACOTE_EXE = {"estacao": "JustiToken-Estacao-Windows.exe",
-              "servidor": "JustiToken-Servidor-Windows.exe"}
+PACOTE_EXE = "JustiToken-Windows.exe"
 PACOTE_LINUX = "JustiToken-Linux.tar.gz"
 PACOTE_WINDOWS_FONTES = "JustiToken-Windows-fontes.zip"
 
@@ -85,7 +83,8 @@ PERMITIDOS = (
     "VERSION", "README.md", "LICENSE", "LEIA-ME.txt",
     "instalar.bat", "instalar.sh", "atualizar.bat", "atualizar.sh",
     "usb-estacao.bat", "usb-estacao.vbs", "usb-servidor.bat", "usb-servidor.vbs",
-    "usb-estacao.sh", "usb-servidor.sh", "usb-codigo.sh", "config.example.ini",
+    "usb-estacao.sh", "usb-servidor.sh", "usb-codigo.sh", "justitoken.sh",
+    "config.example.ini",
     "Fontes/",
 )
 # Dentro de Fontes/ nunca sobrescreve estes (dados locais / lixo de build)
@@ -125,10 +124,10 @@ def versao_local():
     return common.versao_pacote()
 
 
-def nome_pacote(papel):
+def nome_pacote():
     """Nome do arquivo da Release que serve para ESTA instalacao (ou None)."""
     if _frozen():
-        return PACOTE_EXE.get(papel) if common.IS_WIN else None
+        return PACOTE_EXE if common.IS_WIN else None
     if common.IS_LINUX:
         return PACOTE_LINUX
     if common.IS_WIN:
@@ -179,7 +178,7 @@ def consultar(timeout=15):
             "pagina": dados.get("html_url") or url_pagina()}
 
 
-def situacao(papel=None):
+def situacao():
     """Resumo da checagem: {disponivel, local, remota, motivo, release}."""
     res = {"disponivel": False, "local": versao_local(), "remota": None,
            "motivo": "", "release": None}
@@ -194,7 +193,7 @@ def situacao(papel=None):
         return res
     if _tupla(rel["versao"]) <= _tupla(res["local"]):
         return res
-    pacote = nome_pacote(papel)
+    pacote = nome_pacote()
     if not pacote or pacote not in rel["pacotes"] or ARQ_SOMAS not in rel["pacotes"]:
         res["motivo"] = (f"A versao {rel['versao']} ainda nao tem o pacote deste sistema "
                          f"({pacote or 'nao suportado'}).")
@@ -505,18 +504,18 @@ def _aplicar_pacote(release, pacote, progresso):
     return True, msg
 
 
-def aplicar(progresso=None, papel=None):
+def aplicar(progresso=None):
     """Aplica a atualizacao. Retorna (ok, mensagem)."""
     progresso = progresso or (lambda _t: None)
     try:
         if not _frozen() and _eh_clone_git():
             return _aplicar_git(progresso)
-        s = situacao(papel)
+        s = situacao()
         if not s["disponivel"]:
             return False, s["motivo"] or f"Voce ja esta na versao {s['local']}."
         if _frozen():
-            return _aplicar_exe(s["release"], nome_pacote(papel), progresso)
-        return _aplicar_pacote(s["release"], nome_pacote(papel), progresso)
+            return _aplicar_exe(s["release"], nome_pacote(), progresso)
+        return _aplicar_pacote(s["release"], nome_pacote(), progresso)
     except ErroAtualizacao as e:
         return False, str(e)
     except Exception as e:
@@ -535,6 +534,7 @@ def reiniciar(app=None):
             args = [sys.executable] + sys.argv[1:]
         else:
             args = [sys.executable] + sys.argv
+        args = [x for x in args if x != "--elevado"]
         if os.name == "nt":
             subprocess.Popen(args, env=_ambiente_limpo(), close_fds=True,
                              cwd=os.getcwd() if not _frozen() else PASTA_APP,
@@ -560,23 +560,23 @@ def autoteste():
 # ---------------------------------------------------------------------------
 # Integracao com as janelas (Servidor / Estacao)
 # ---------------------------------------------------------------------------
-def verificar_em_segundo_plano(app, log, papel, manual=False):
+def verificar_em_segundo_plano(app, log, manual=False):
     """Checa sem travar a janela; se houver versao nova, pergunta se atualiza.
     A checagem automatica repete a cada 6 h e se desliga com
     verificar_atualizacao = false no config.ini. 'manual' = pedida pelo usuario."""
     if not manual:
         limpar_antigos()
-        _agendar(app, log, papel)
+        _agendar(app, log)
         if common.carregar_config().get("verificar_atualizacao") is False:
             return
-    _checar(app, log, papel, manual)
+    _checar(app, log, manual)
 
 
-def _agendar(app, log, papel):
+def _agendar(app, log):
     def _repetir():
         if common.carregar_config().get("verificar_atualizacao") is not False:
-            _checar(app, log, papel, False)
-        _agendar(app, log, papel)
+            _checar(app, log, False)
+        _agendar(app, log)
     try:
         # um unico ciclo por janela, mesmo que o usuario saia e entre de novo
         antigo = getattr(app, "_ciclo_atualizacao", None)
@@ -587,17 +587,17 @@ def _agendar(app, log, papel):
         pass
 
 
-def _checar(app, log, papel, manual):
+def _checar(app, log, manual):
     if getattr(app, "_atualizando", False):
         return
 
     def _t():
-        s = situacao(papel)
-        app.after(0, lambda: _resultado(app, log, papel, manual, s))
+        s = situacao()
+        app.after(0, lambda: _resultado(app, log, manual, s))
     threading.Thread(target=_t, daemon=True).start()
 
 
-def _resultado(app, log, papel, manual, s):
+def _resultado(app, log, manual, s):
     from tkinter import messagebox
     if not s["disponivel"]:
         texto = s["motivo"] or f"Voce esta na versao mais nova ({s['local']})."
@@ -625,7 +625,7 @@ def _resultado(app, log, papel, manual, s):
         return
 
     def _t():
-        ok, texto = aplicar(lambda t: app.after(0, lambda: log(t, "info")), papel)
+        ok, texto = aplicar(lambda t: app.after(0, lambda: log(t, "info")))
         app.after(0, lambda: _fim(app, log, ok, texto))
     threading.Thread(target=_t, daemon=True).start()
 

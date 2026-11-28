@@ -16,7 +16,7 @@ import configparser
 # ---------------------------------------------------------------------------
 # Tema visual (usado pelo CustomTkinter)
 # ---------------------------------------------------------------------------
-APP_NAME = "Nihause Token"
+APP_NAME = "JustiToken"
 
 # Versao do PROTOCOLO Servidor <-> Estacao (porta 3241). O Servidor informa
 # esta versao e as Estacoes avisam se for diferente. So mude se o protocolo mudar.

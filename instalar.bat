@@ -20,17 +20,15 @@ echo   --- Passo 1: bibliotecas (1x por PC) ---
 echo   [1] Instalar bibliotecas Python (interface)
 echo.
 echo   --- Passo 2: motor USB/IP ---
-echo   [2] PC SERVIDOR: instalar usbipd-win (compartilha USB)
-echo   [3] PC ESTACAO:  baixar cliente usbip-win2 (anexa USB)
+echo   [2] Para COMPARTILHAR tokens: instalar usbipd-win
+echo   [3] Para USAR tokens: baixar o driver usbip-win2
 echo.
 echo   --- Passo 3: iniciar com o Windows ---
-echo   [4] Este PC sera SERVIDOR (inicia junto com o Windows)
-echo   [5] Este PC sera ESTACAO  (inicia junto com o Windows)
+echo   [4] Iniciar o JustiToken junto com o Windows
 echo   [6] Remover inicializacao automatica deste PC
 echo.
 echo   --- Testar / extras ---
-echo   [7] Abrir SERVIDOR agora
-echo   [8] Abrir ESTACAO agora
+echo   [7] Abrir o JustiToken agora
 echo   [9] Modo ARQUIVOS sem driver (WebDAV) - so pendrive/HD
 echo   [U] Atualizar o programa (GitHub)
 echo   [0] Sair
@@ -40,11 +38,9 @@ set /p op="Escolha uma opcao: "
 if "%op%"=="1" goto deps
 if "%op%"=="2" goto motorsrv
 if "%op%"=="3" goto motorcli
-if "%op%"=="4" goto srv
-if "%op%"=="5" goto est
+if "%op%"=="4" goto auto
 if "%op%"=="6" goto remover
-if "%op%"=="7" goto testsrv
-if "%op%"=="8" goto testest
+if "%op%"=="7" goto abrir
 if "%op%"=="9" goto arquivos
 if /I "%op%"=="U" goto atualizar
 if "%op%"=="0" goto fim
@@ -78,17 +74,10 @@ echo Pode ser necessario reiniciar o PC uma vez.
 pause
 goto menu
 
-:srv
-call :atalho "usb-servidor"
-echo.
-echo Pronto! Este PC inicia o SERVIDOR junto com o Windows.
-pause
-goto menu
-
-:est
+:auto
 call :atalho "usb-estacao"
 echo.
-echo Pronto! Este PC inicia a ESTACAO junto com o Windows.
+echo Pronto! O JustiToken inicia junto com o Windows.
 pause
 goto menu
 
@@ -104,11 +93,7 @@ echo Inicializacao automatica removida.
 pause
 goto menu
 
-:testsrv
-start "" "%RAIZ%usb-servidor.vbs"
-goto menu
-
-:testest
+:abrir
 start "" "%RAIZ%usb-estacao.vbs"
 goto menu
 

@@ -39,20 +39,17 @@ passo_deps() {
 criar_menu() {
     local pasta="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
     mkdir -p "$pasta"
-    local p nome
-    for p in estacao servidor; do
-        [ "$p" = estacao ] && nome="JustiToken Estacao" || nome="JustiToken Servidor"
-        cat > "$pasta/justitoken-$p.desktop" <<EOF
+    rm -f "$pasta/justitoken-estacao.desktop" "$pasta/justitoken-servidor.desktop"
+    cat > "$pasta/justitoken.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=$nome
-Exec="$RAIZ/usb-$p.sh"
+Name=JustiToken
+Exec="$RAIZ/justitoken.sh"
 Terminal=false
 Categories=Utility;
 EOF
-    done
     chmod +x "$RAIZ"/*.sh
-    echo "Atalhos criados no menu de aplicativos."
+    echo "Atalho JustiToken criado no menu de aplicativos."
 }
 
 passo_motor() {
@@ -81,18 +78,22 @@ passo_sudoers() {
     sudo visudo -cf /etc/sudoers.d/justitoken && echo "Pronto: o programa nao pedira mais senha para as acoes USB."
 }
 
-passo_autostart() {  # $1 = servidor|estacao
-    local alvo="$RAIZ/usb-$1.sh"
-    mkdir -p "$HOME/.config/autostart"
-    cat > "$HOME/.config/autostart/justitoken-$1.desktop" <<EOF
+passo_autostart() {
+    local pasta="$HOME/.config/autostart"
+    mkdir -p "$pasta"
+    # um inicio automatico so (remove os dois das versoes anteriores)
+    rm -f "$pasta/justitoken-estacao.desktop" "$pasta/justitoken-servidor.desktop" \
+          "$pasta/USBRede_Estacao.desktop" "$pasta/USBRede_Servidor.desktop"
+    cat > "$pasta/JustiToken.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=JustiToken $1
-Exec="$alvo"
+Name=JustiToken
+Exec="$RAIZ/justitoken.sh"
 Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
-    echo "Este PC inicia o $1 junto com a sessao."
+    echo "O JustiToken inicia junto com a sessao."
+    echo "Para este PC compartilhar tokens, ative na aba 'Compartilhar token'."
 }
 
 while true; do
@@ -109,11 +110,10 @@ while true; do
   [2] Instalar o motor USB/IP (pacote usbip + modulos do kernel)
   [3] (recomendado) Nao pedir senha a cada acao USB (sudoers restrito)
   --- Passo 3 ---
-  [4] Este PC sera SERVIDOR (inicia com a sessao)
-  [5] Este PC sera ESTACAO  (inicia com a sessao)
+  [4] Iniciar o JustiToken junto com a sessao
   [6] Remover inicializacao automatica
   --- Extras ---
-  [7] Abrir SERVIDOR agora      [8] Abrir ESTACAO agora
+  [7] Abrir o JustiToken agora
   [9] Atualizar o programa (GitHub)
   [0] Sair
 EOF
@@ -122,11 +122,9 @@ EOF
         1) passo_deps; pausa ;;
         2) passo_motor; pausa ;;
         3) passo_sudoers; pausa ;;
-        4) passo_autostart servidor; pausa ;;
-        5) passo_autostart estacao; pausa ;;
-        6) rm -f "$HOME/.config/autostart/justitoken-"{servidor,estacao}.desktop; echo "Removido."; pausa ;;
-        7) (cd "$FONTES" && py usb_servidor.py &) ;;
-        8) (cd "$FONTES" && py usb_estacao.py &) ;;
+        4) passo_autostart; pausa ;;
+        6) rm -f "$HOME/.config/autostart/"{JustiToken,USBRede_Estacao,USBRede_Servidor,justitoken-estacao,justitoken-servidor}.desktop; echo "Removido."; pausa ;;
+        7) (cd "$FONTES" && py justitoken.py &) ;;
         9) (cd "$FONTES" && py atualizador.py --verificar; [ $? -eq 10 ] && { read -r -p "Aplicar agora? (s/N) " a; [ "$a" = s ] && py atualizador.py --aplicar; }); pausa ;;
         0) exit 0 ;;
     esac

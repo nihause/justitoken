@@ -23,6 +23,7 @@
 !usb-servidor.sh
 !usb-servidor.vbs
 !usb-codigo.sh
+!justitoken.sh
 
 # Testes e publicacao automatica das versoes
 !.github/

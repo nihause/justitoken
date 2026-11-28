@@ -13,6 +13,7 @@ Visual moderno com CustomTkinter.
 import os
 import sys
 import json
+import time
 import socket
 import threading
 import datetime
@@ -20,8 +21,9 @@ import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common          # noqa: E402
 import usbip_engine as eng  # noqa: E402
-import bandeja          # noqa: E402
 import atualizador   # noqa: E402
+from painel import Painel  # noqa: E402
+import sessao as ss          # noqa: E402
 
 try:
     import customtkinter as ctk
@@ -31,98 +33,83 @@ except Exception as e:  # pragma: no cover
     sys.exit(1)
 
 
-class AppServidor(ctk.CTk):
-    def __init__(self):
-        super().__init__()
-        ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
+class PainelServidor(Painel):
+    """Aba "Compartilhar token": empresta os USB deste computador."""
+    ABA = "servidor"
 
-        self.title(f"JustiToken v{common.VERSAO}  -  SERVIDOR")
-        try:
-            common.aplicar_icone(self, "justitoken-servidor")
-        except Exception:
-            pass
-        self.geometry("720x720")
-        self.minsize(660, 620)
-        self.configure(fg_color=common.COR_FUNDO)
-
+    def __init__(self, janela, container):
+        super().__init__(janela, container)
         self.linhas = {}  # busid -> widgets
         self._usuarios = {}  # busid -> (ip da estacao, usuario logado nela)
+        self._desde = {}     # busid -> quando esse usuario pegou
+        self._prazos = {}    # busid -> (ip da estacao, fim da autorizacao)
+        self._vivos = {}     # busid -> (rotulo na tela, ip) com contagem ao vivo
+        self._retrato = None  # estado desenhado, para so redesenhar se mudar
+        self._trava_pedido = threading.Lock()
+        self.ativo = False
+        self._controle_ok = False
         self._ip = common.ip_local()
         self._n_compartilhados = 0
+        self._montar_convite()
+
+    # ---- ligar / desligar o compartilhamento ------------------------------
+    def _montar_convite(self):
+        self.convite = ctk.CTkFrame(self, fg_color=common.COR_PAINEL, corner_radius=16)
+        self.convite.pack(fill="x", padx=24, pady=24)
+        ctk.CTkLabel(self.convite, text="Este computador não está compartilhando tokens",
+                     font=(common.FONTE, 18, "bold"),
+                     text_color=common.COR_TEXTO).pack(padx=20, pady=(22, 6))
+        ctk.CTkLabel(self.convite, wraplength=560, font=(common.FONTE, 13),
+                     text_color=common.COR_TEXTO_FRACO,
+                     text="Ative no computador onde o token está plugado. Outras pessoas "
+                          "poderão usá-lo pela rede, e você continua podendo usar tokens "
+                          "de outros computadores na outra aba.").pack(padx=20)
+        ctk.CTkButton(self.convite, text="Compartilhar tokens deste computador",
+                      height=42, font=(common.FONTE, 14, "bold"),
+                      fg_color=common.COR_SUCESSO, hover_color="#16a34a",
+                      command=self._pedir_ativacao).pack(pady=22)
+
+    def _pedir_ativacao(self):
+        common.salvar_config({"modo_servidor": True})
+        if common.IS_WIN and not eng.eh_admin():
+            if messagebox.askyesno(
+                    common.APP_NAME, "Para compartilhar, o programa precisa abrir como "
+                    "administrador. Reabrir agora?\n\n(Nao = o Windows pede permissao "
+                    "a cada acao, inclusive quando outra pessoa pedir o token)"):
+                atualizador.reiniciar(self.janela)  # reabre e pede o administrador
+                return
+        self.ativar()
+
+    def _desativar(self):
+        if messagebox.askyesno(common.APP_NAME, "Parar de compartilhar os tokens deste "
+                               "computador? O programa reinicia."):
+            common.salvar_config({"modo_servidor": False})
+            atualizador.reiniciar(self.janela)
+
+    def ativar(self):
+        if self.ativo:
+            return
+        self.ativo = True
+        self.convite.destroy()
         self._montar_ui()
         self.after(300, self.verificar_motor)
-        self.after(4000, lambda: atualizador.verificar_em_segundo_plano(self, self.log, "servidor"))
         self.after(500, self._iniciar_controle)
-        self.after(60000, self._atualizar_periodico)
-        self._configurar_bandeja()
+        self.after(1000, self._tick_uso)
+        self.after(5000, self._atualizar_periodico)
 
-    # ---- bandeja (icone perto do relogio) --------------------------------
-    def _configurar_bandeja(self):
-        self.bandeja = bandeja.Bandeja(
-            self, "JustiToken - Servidor", cor=common.COR_SUCESSO, tipo="servidor")
-        if bandeja.DISPONIVEL:
-            self.bandeja.iniciar()
-            self.protocol("WM_DELETE_WINDOW", self._fechar_pelo_x)
-            self._ocultar()  # inicia minimizado na bandeja
-        else:
-            self.protocol("WM_DELETE_WINDOW", self.encerrar)
-
-    def mostrar_janela(self):
-        self.deiconify()
-        self.lift()
-        self.focus_force()
-        self.atualizar_lista()
-
-    def esconder_janela(self):
-        self._ocultar()
-
-    def _ocultar(self):
-        # No Linux nem todo ambiente mostra icone na bandeja (ex.: GNOME): sumir
-        # com a janela deixaria o programa inalcancavel, entao so minimiza.
-        if bandeja.CONFIAVEL:
-            self.withdraw()
-        else:
-            self.iconify()
-
-    def _fechar_pelo_x(self):
-        if bandeja.CONFIAVEL:
-            self.withdraw()
-        elif messagebox.askyesno(common.APP_NAME, "Encerrar o servidor? Os tokens deixam "
-                                 "de ser atendidos.\n\n(Nao = apenas minimizar)"):
-            self.encerrar()
-        else:
-            self.iconify()
-
-    def procurar_atualizacao(self):
-        atualizador.verificar_em_segundo_plano(self, self.log, "servidor", manual=True)
-
-    def encerrar(self):
-        try:
-            self.bandeja.parar()
-        except Exception:
-            pass
-        self.destroy()
+    def ao_exibir(self):
+        if self.ativo:
+            self.atualizar_lista()
 
     # ---- UI ---------------------------------------------------------------
     def _montar_ui(self):
-        # Rodape primeiro, para ficar sempre visivel no fundo
-        self.lbl_status = common.criar_rodape(self, nome_app="JustiToken")
-        self.after(800, self._atualizar_status)
-
-        topo = ctk.CTkFrame(self, fg_color="transparent")
-        topo.pack(fill="x", padx=24, pady=(16, 8))
-        cabecalho_produto = ctk.CTkFrame(topo, fg_color=common.COR_PAINEL,
-                                         corner_radius=14)
-        cabecalho_produto.pack(fill="x")
-        ctk.CTkLabel(cabecalho_produto, text="🖧  JustiToken  •  Servidor",
-                     font=(common.FONTE, 26, "bold"),
-                     text_color=common.COR_TEXTO).pack(anchor="w", padx=18, pady=(12, 0))
-        ctk.CTkLabel(cabecalho_produto,
-                     text="Compartilhe os tokens / dispositivos USB deste PC com as estacoes.",
-                     font=(common.FONTE, 13),
-                     text_color=common.COR_TEXTO_FRACO).pack(anchor="w", padx=18,
-                                                              pady=(2, 12))
+        # Historico primeiro (fundo), para a lista ficar com o que sobrar
+        self.caixa_log = ctk.CTkTextbox(self, height=90, font=(common.FONTE_MONO, 12),
+                                        fg_color="#0b0f18",
+                                        text_color=common.COR_TEXTO_FRACO,
+                                        corner_radius=12)
+        self.caixa_log.pack(fill="x", padx=24, pady=(0, 8), side="bottom")
+        self.caixa_log.configure(state="disabled")
 
         # Banner de instalacao do motor (aparece so se faltar)
         self.banner = ctk.CTkFrame(self, fg_color="#3a2a12", corner_radius=12)
@@ -186,13 +173,11 @@ class AppServidor(ctk.CTk):
                                             corner_radius=16)
         self.lista.pack(fill="both", expand=True, padx=24, pady=(6, 8))
 
-        # Log
-        self.caixa_log = ctk.CTkTextbox(self, height=110, font=(common.FONTE_MONO, 12),
-                                        fg_color="#0b0f18",
-                                        text_color=common.COR_TEXTO_FRACO,
-                                        corner_radius=12)
-        self.caixa_log.pack(fill="x", padx=24, pady=(0, 12))
-        self.caixa_log.configure(state="disabled")
+        ctk.CTkButton(barra, text="Parar de compartilhar", width=150,
+                      fg_color=common.COR_FUNDO, hover_color=common.COR_ERRO,
+                      font=(common.FONTE, 12),
+                      command=self._desativar).pack(side="right", padx=(0, 8))
+        self.lista._scrollbar.configure(height=0)
 
     # ---- logica -----------------------------------------------------------
     def _salvar_auto(self):
@@ -201,16 +186,14 @@ class AppServidor(ctk.CTk):
                  "info")
 
     def configurar_inicio(self):
-        alvo = sys.executable if getattr(sys, "frozen", False) \
-            else os.path.abspath(__file__)
         self.var_auto.set(True)
-        common.salvar_config({"auto_compartilhar": True})
+        common.salvar_config({"auto_compartilhar": True, "modo_servidor": True})
         self.log(common.TXT_CONFIG_INICIO, "info")
 
         def _t():
-            ok = eng.criar_tarefa_inicio("USBRede_Servidor", alvo)
+            ok = self.janela.criar_inicio_automatico()
             self.after(0, lambda: self.log(
-                "Pronto! Vai abrir e compartilhar sozinho no logon (sem UAC)." if ok
+                "Pronto! Vai abrir e compartilhar sozinho no logon." if ok
                 else "Falha ao criar a tarefa de inicio.",
                 "ok" if ok else "erro"))
         threading.Thread(target=_t, daemon=True).start()
@@ -263,23 +246,47 @@ class AppServidor(ctk.CTk):
         self.log("Criando regra de firewall para as portas 3240 e 3241 (admin)...", "info")
         threading.Thread(target=eng.garantir_firewall_servidor, daemon=True).start()
 
-    def _atualizar_periodico(self):
-        """A cada 60s atualiza a lista (quem esta usando cada token)."""
-        try:
-            if self.winfo_viewable():
-                self.atualizar_lista()
-        except Exception:
-            pass
-        self.after(60000, self._atualizar_periodico)
+    @staticmethod
+    def _retrato_de(disp):
+        return tuple((d["busid"], d["compartilhado"], d["em_uso"], d["cliente"])
+                     for d in disp)
 
-    def atualizar_lista(self):
-        if not eng.servidor_instalado():
+    def _atualizar_periodico(self):
+        """A cada 5 s confere se algo mudou; so redesenha se mudou."""
+        if self.winfo_viewable() and eng.servidor_instalado():
+            def _t():
+                try:
+                    disp = eng.listar_dispositivos_servidor()
+                except Exception:
+                    return
+
+                def _f():
+                    if self._retrato_de(disp) != self._retrato:
+                        self.atualizar_lista(disp)
+                self.after(0, _f)
+            threading.Thread(target=_t, daemon=True).start()
+        self.after(5000, self._atualizar_periodico)
+
+    def _tick_uso(self):
+        """Conta o tempo restante de quem esta usando, segundo a segundo."""
+        for busid, (rotulo, ip) in list(self._vivos.items()):
+            try:
+                rotulo.configure(text=self._frase_uso(busid, ip))
+            except Exception:
+                self._vivos.pop(busid, None)
+        self.after(1000, self._tick_uso)
+
+    def atualizar_lista(self, disp=None):
+        if not self.ativo or not eng.servidor_instalado():
             return
         for w in self.lista.winfo_children():
             w.destroy()
         self.linhas.clear()
+        self._vivos.clear()
 
-        disp = eng.listar_dispositivos_servidor()
+        if disp is None:
+            disp = eng.listar_dispositivos_servidor()
+        self._retrato = self._retrato_de(disp)
         self._n_compartilhados = sum(1 for d in disp if d["compartilhado"])
         if not disp:
             ctk.CTkLabel(self.lista, text="Nenhum dispositivo USB encontrado.",
@@ -288,7 +295,8 @@ class AppServidor(ctk.CTk):
             return
 
         nomes = common.carregar_nomes()
-        for d in disp:
+        # os nomeados (tokens oferecidos) aparecem primeiro
+        for d in sorted(disp, key=lambda x: (not nomes.get(x["chave"]), x["busid"])):
             self._linha_dispositivo(d, nomes.get(d["chave"], ""))
 
     def _linha_dispositivo(self, d, nome=""):
@@ -296,28 +304,29 @@ class AppServidor(ctk.CTk):
         cartao.pack(fill="x", padx=8, pady=6)
 
         quem = ""  # linha propria: ao lado dos botoes a frase ficaria cortada
+        if d["em_uso"]:
+            estado_txt, cor = "● em uso", common.COR_AVISO
+            quem = self._frase_uso(d["busid"], d["cliente"])
+        elif nome:  # nomeado = oferecido: compartilha sozinho quando pedirem
+            estado_txt, cor = "● disponível  •  compartilha quando pedirem", common.COR_SUCESSO
+        elif d["compartilhado"]:
+            estado_txt, cor = "● compartilhado  •  livre", common.COR_SUCESSO
+        else:
+            estado_txt, cor = "○ privado  •  dê um nome para oferecer", common.COR_TEXTO_FRACO
         if d["compartilhado"]:
-            estado_txt, cor = "● compartilhado", common.COR_SUCESSO
-            if d["em_uso"]:
-                usuario = self._usuario_de(d["busid"], d["cliente"])
-                # sem nome (estacao de versao antiga) so da para saber o IP
-                quem = (f"👤 {usuario} está usando o dispositivo" if usuario else
-                        f"👤 em uso por {d['cliente'] or 'outra estação'}")
-                cor = common.COR_AVISO
-            else:
-                estado_txt += "  •  livre"
             btn_txt, btn_cor, btn_hov = "Parar", common.COR_ERRO, "#dc2626"
             acao = lambda b=d["busid"]: self._toggle(b, ligar=False)
         else:
-            estado_txt, cor = "○ privado", common.COR_TEXTO_FRACO
             btn_txt, btn_cor, btn_hov = "Compartilhar", common.COR_SUCESSO, "#16a34a"
             acao = lambda b=d["busid"]: self._toggle(b, ligar=True)
 
-        # botoes primeiro (lado direito), para nunca serem espremidos pelo texto
-        ctk.CTkButton(cartao, text=btn_txt, width=120, height=36,
-                      font=(common.FONTE, 13, "bold"),
-                      fg_color=btn_cor, hover_color=btn_hov,
-                      command=acao).pack(side="right", padx=(0, 14), pady=10)
+        # botoes primeiro (lado direito), para nunca serem espremidos pelo texto.
+        # Aparelho nomeado nao precisa de botao: e compartilhado sob pedido.
+        if not nome:
+            ctk.CTkButton(cartao, text=btn_txt, width=120, height=36,
+                          font=(common.FONTE, 13, "bold"),
+                          fg_color=btn_cor, hover_color=btn_hov,
+                          command=acao).pack(side="right", padx=(0, 14), pady=10)
         if d["em_uso"]:
             ctk.CTkButton(cartao, text="Liberar uso", width=100, height=36,
                           font=(common.FONTE, 13, "bold"),
@@ -329,7 +338,7 @@ class AppServidor(ctk.CTk):
                       font=(common.FONTE, 13),
                       fg_color=common.COR_PAINEL, hover_color=common.COR_DESTAQUE2,
                       command=lambda: self._renomear(d, nome)
-                      ).pack(side="right", padx=(0, 8), pady=10)
+                      ).pack(side="right", padx=(0, 14 if nome else 8), pady=10)
 
         esq = ctk.CTkFrame(cartao, fg_color="transparent")
         esq.pack(side="left", fill="x", expand=True, padx=14, pady=8)
@@ -345,16 +354,17 @@ class AppServidor(ctk.CTk):
         ctk.CTkLabel(esq, text=estado_txt, font=(common.FONTE, 11, "bold"),
                      text_color=cor, anchor="w").pack(anchor="w")
         if quem:
-            ctk.CTkLabel(esq, text=quem, font=(common.FONTE, 12, "bold"),
-                         text_color=cor, anchor="w", justify="left",
-                         wraplength=290).pack(anchor="w")
+            rotulo = ctk.CTkLabel(esq, text=quem, font=(common.FONTE, 12, "bold"),
+                                  text_color=cor, anchor="w", justify="left")
+            rotulo.pack(anchor="w")
+            self._vivos[d["busid"]] = (rotulo, d["cliente"])
 
     def _renomear(self, d, nome_atual=""):
         atual = f"\nNome atual: {nome_atual}" if nome_atual else ""
         dialogo = ctk.CTkInputDialog(
             title=f"{common.APP_NAME} - nome do dispositivo",
             text=f"Nome para {d['descricao']} (BUSID {d['busid']})"
-                 f"{atual}\n\nEx.: Token Rodrigo. Deixe vazio para remover o nome.")
+                 f"{atual}\n\nEx.: Token Rodrigo. Com nome, as estacoes podem pedir este aparelho e ele e compartilhado sozinho. Deixe vazio para retirar.")
         novo = dialogo.get_input()
         if novo is None:  # cancelou
             return
@@ -362,6 +372,9 @@ class AppServidor(ctk.CTk):
         if common.salvar_nome(d["chave"], novo):
             self.log(f"{d['busid']}: nome {'definido como ' + repr(novo) if novo else 'removido'}.",
                      "ok")
+            # sem nome deixa de ser oferecido: para de compartilhar se estiver livre
+            if not novo and nome_atual and d["compartilhado"] and not d["em_uso"]:
+                self._toggle(d["busid"], ligar=False)
         else:
             self.log(f"Falha ao salvar o nome de {d['busid']}.", "erro")
         self.atualizar_lista()
@@ -450,22 +463,96 @@ class AppServidor(ctk.CTk):
             return registro[1]
         return ""
 
+    def _restante(self, busid, ip_cliente):
+        """Segundos que faltam na autorizacao de quem esta usando, ou None."""
+        prazo = self._prazos.get(busid)
+        if prazo and (not ip_cliente or self._mesmo_ip(prazo[0], ip_cliente)):
+            return max(0, int(round(prazo[1] - time.monotonic())))
+        return None
+
+    def _frase_uso(self, busid, ip_cliente):
+        usuario = self._usuario_de(busid, ip_cliente)
+        if not usuario:  # estacao de versao antiga: so da para saber o IP
+            return f"👤 em uso por {ip_cliente or 'outra estação'}"
+        texto = f"👤 {usuario} está usando o dispositivo"
+        detalhes = []
+        if busid in self._desde:
+            detalhes.append(f"desde {self._desde[busid]:%H:%M}")
+        resta = self._restante(busid, ip_cliente)
+        if resta is not None:
+            detalhes.append(f"restam {ss.formatar_tempo(resta)}" if resta
+                            else "tempo esgotado")
+        return texto + ("\n      " + "  •  ".join(detalhes) if detalhes else "")
+
+    def _nome_do_aparelho(self, busid):
+        d = eng.dispositivo_servidor(busid) or {}
+        return (common.carregar_nomes().get(d.get("chave", ""))
+                or d.get("descricao") or busid)
+
     def _registrar_usuario(self, busid, ip, usuario):
         if self._usuarios.get(busid) == (ip, usuario):
             return
         self._usuarios[busid] = (ip, usuario)
+        self._desde[busid] = datetime.datetime.now()
 
         def _f():
-            self.log(f"{usuario} esta usando o dispositivo {busid}.", "info")
+            self.log(f"{usuario} esta usando {self._nome_do_aparelho(busid)}.", "info")
             self.atualizar_lista()
         self.after(0, _f)
+
+    def _registrar_prazo(self, busid, ip, segundos):
+        novo = (ip, time.monotonic() + max(0, min(int(segundos), 86400)))
+        antigo = self._prazos.get(busid)
+        self._prazos[busid] = novo
+        if not antigo or antigo[0] != ip:
+            self.after(0, self.atualizar_lista)
+
+    def _registrar_devolucao(self, busid, ip):
+        registro = self._usuarios.get(busid)
+        if not registro or not self._mesmo_ip(registro[0], ip):
+            return
+        self._usuarios.pop(busid, None)
+        self._desde.pop(busid, None)
+        self._prazos.pop(busid, None)
+
+        def _f():
+            self.log(f"{registro[1]} devolveu {self._nome_do_aparelho(busid)}.", "ok")
+            self.atualizar_lista()
+        self.after(1500, _f)  # o usbipd leva um instante para soltar
+
+    def _atender_pedido(self, busid, ip, usuario):
+        """Uma estacao quer usar: compartilha na hora, so se o aparelho foi
+        oferecido (tem nome) ou ja estava compartilhado. Retorna (ok, msg)."""
+        with self._trava_pedido:
+            d = next((x for x in eng.listar_dispositivos_servidor()
+                      if x["busid"] == busid), None)
+            if d is None:
+                return False, "aparelho nao encontrado no outro computador"
+            if d["compartilhado"]:
+                return True, ""
+            nome = common.carregar_nomes().get(d["chave"])
+            if not nome:
+                return False, "este aparelho nao foi disponibilizado (esta sem nome)"
+            quem = usuario or ip
+            self.after(0, lambda: self.log(f"{quem} pediu {nome}: compartilhando...", "info"))
+            ok, saida = eng.compartilhar(busid)
+            if not ok:
+                motivo = " ".join((saida or "falha ao compartilhar").split())[-200:]
+                self.after(0, lambda: self.log(f"Nao compartilhei {nome}: {motivo}", "erro"))
+                return False, motivo
+
+            def _f():
+                self.log(f"{nome} compartilhado automaticamente para {quem}.", "ok")
+                self.atualizar_lista()
+            self.after(0, _f)
+            return True, ""
 
     def _info_json(self, ip_estacao):
         nomes = common.carregar_nomes()
         dispositivos = []
         for d in eng.listar_dispositivos_servidor():
-            if not d["compartilhado"]:
-                continue
+            if not d["compartilhado"] and not nomes.get(d["chave"]):
+                continue  # privado: a estacao nem fica sabendo
             cliente = d["cliente"]
             if d["em_uso"] and not cliente and "clientes" in d:
                 # Linux: o usbip nao diz qual busid esta com qual IP. Se a
@@ -479,7 +566,10 @@ class AppServidor(ctk.CTk):
                 "descricao": d["descricao"],
                 "em_uso": d["em_uso"],
                 "cliente": cliente,
+                "compartilhado": d["compartilhado"],
+                "disponivel": True,
                 "usuario": self._usuario_de(d["busid"], cliente) if d["em_uso"] else "",
+                "restante": self._restante(d["busid"], cliente) if d["em_uso"] else None,
             })
         return json.dumps({"app": common.APP_NAME, "versao": common.VERSAO_PROTOCOLO,
                            "voce": ip_estacao, "dispositivos": dispositivos},
@@ -496,6 +586,16 @@ class AppServidor(ctk.CTk):
                 usuario = eng.limpar_nome_usuario(dados.split(None, 2)[2])
                 self._registrar_usuario(partes[1][:32], addr[0], usuario)
                 conn.sendall(b"OK\n")
+            elif len(partes) == 3 and partes[0].upper() == "PRAZO" and partes[2].isdigit():
+                self._registrar_prazo(partes[1][:32], addr[0], int(partes[2]))
+                conn.sendall(b"OK\n")
+            elif len(partes) == 2 and partes[0].upper() == "LIBERADO":
+                self._registrar_devolucao(partes[1][:32], addr[0])
+                conn.sendall(b"OK\n")
+            elif len(partes) >= 2 and partes[0].upper() == "PEDIR":
+                usuario = eng.limpar_nome_usuario(" ".join(partes[2:]))
+                ok, msg = self._atender_pedido(partes[1][:32], addr[0], usuario)
+                conn.sendall(b"OK\n" if ok else f"ERRO {msg}\n".encode("utf-8"))
             elif len(partes) == 2 and partes[0].upper() == "FORCAR":
                 busid = partes[1]
                 self.after(0, lambda: self.log(
@@ -517,6 +617,9 @@ class AppServidor(ctk.CTk):
                 pass
 
     def log(self, msg, nivel="info"):
+        if not self.ativo:
+            common.registrar_log("SERVIDOR", msg)
+            return
         hora = datetime.datetime.now().strftime("%H:%M:%S")
         prefixo = {"ok": "[OK] ", "erro": "[ERRO] ",
                    "aviso": "[!] ", "info": ""}.get(nivel, "")
@@ -527,21 +630,16 @@ class AppServidor(ctk.CTk):
         common.registrar_log("SERVIDOR", f"{prefixo}{msg}")
 
     # ---- barra de status (rodape) -----------------------------------------
-    def _atualizar_status(self):
-        try:
-            motor = "ok ✓" if eng.servidor_instalado() else "NAO instalado ✗"
-            ctrl = "ativo ✓" if getattr(self, "_controle_ok", False) else "iniciando..."
-            adm = "admin ✓" if eng.eh_admin() else "SEM admin ✗ (vai pedir UAC)"
-            self.lbl_status.configure(
-                text=f"•  Servidor  •  Motor: {motor}  •  IP: {self._ip}  "
-                     f"•  Controle: {ctrl}  •  {adm}  "
-                     f"•  Compartilhados: {self._n_compartilhados}")
-        except Exception:
-            pass
-        self.after(5000, self._atualizar_status)
+    def texto_status(self):
+        if not self.ativo:
+            return "•  Compartilhamento desligado"
+        motor = "ok ✓" if eng.servidor_instalado() else "NAO instalado ✗"
+        ctrl = "ativo ✓" if self._controle_ok else "iniciando..."
+        adm = "admin ✓" if eng.eh_admin() else "SEM admin ✗"
+        return (f"•  Motor: {motor}  •  IP: {self._ip}  •  Controle: {ctrl}  •  {adm}  "
+                f"•  Compartilhados: {self._n_compartilhados}")
 
 
 if __name__ == "__main__":
-    if "--autoteste" in sys.argv:
-        sys.exit(atualizador.autoteste())
-    AppServidor().mainloop()
+    import justitoken  # um programa so: este arquivo abre na aba "Compartilhar token"
+    sys.exit(justitoken.main(aba="servidor"))

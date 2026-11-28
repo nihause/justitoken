@@ -23,7 +23,7 @@ jobs:
           python-version: "3.12"
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xclip
       - run: pip install -r Fontes/requirements.txt
-      - run: bash -n instalar.sh atualizar.sh usb-estacao.sh usb-servidor.sh usb-codigo.sh && sh -n Fontes/scripts/justitoken-priv.sh
+      - run: bash -n instalar.sh atualizar.sh usb-estacao.sh usb-servidor.sh usb-codigo.sh justitoken.sh && sh -n Fontes/scripts/justitoken-priv.sh
       - run: python Fontes/tests/ci.py python Fontes/tests/test_linux.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_atualizador.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_usuario.py
@@ -33,7 +33,7 @@ jobs:
           python Fontes/compilar.py --so-pacotes --saida /tmp/inst
           mkdir /tmp/extraido && tar -xzf /tmp/inst/Linux/JustiToken-Linux.tar.gz -C /tmp/extraido
           test -x /tmp/extraido/justitoken-*/instalar.sh
-          python Fontes/tests/ci.py xvfb-run -a bash -c '/tmp/extraido/justitoken-*/usb-estacao.sh --autoteste'
+          python Fontes/tests/ci.py xvfb-run -a bash -c '/tmp/extraido/justitoken-*/justitoken.sh --autoteste'
       - name: Modulos USB/IP do kernel (informativo)
         continue-on-error: true
         run: |
@@ -52,13 +52,11 @@ jobs:
       - run: python Fontes/tests/ci.py python Fontes/tests/test_atualizador.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_usuario.py
       - run: python Fontes/tests/ci.py python Fontes/compilar.py
-      - name: Executaveis abrem
+      - name: Executavel abre
         shell: pwsh
         run: |
-          foreach ($n in "Estacao", "Servidor") {
-            $p = Start-Process "Instaladores/Windows/JustiToken-$n-Windows.exe" -ArgumentList "--autoteste" -PassThru -Wait
-            if ($p.ExitCode -ne 0) { throw "$n falhou no autoteste ($($p.ExitCode))" }
-          }
+          $p = Start-Process "Instaladores/Windows/JustiToken-Windows.exe" -ArgumentList "--autoteste" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "falhou no autoteste ($($p.ExitCode))" }
       - uses: actions/upload-artifact@v4
         with:
           name: instaladores

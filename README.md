@@ -9,6 +9,17 @@ Plugue qualquer dispositivo USB (token de certificado, pendrive, impressora, lei
 
 A interface (Python + CustomTkinter) é a mesma nos dois sistemas.
 
+## Um programa só
+
+O JustiToken é um programa único com duas abas, e as duas funcionam ao mesmo tempo no mesmo computador:
+
+- **Usar token:** anexa o token que está em outro computador (pede usuário e senha JustiSoft).
+- **Compartilhar token:** empresta os tokens plugados neste computador. Vem desligada; ative onde o token está plugado. No Windows, com ela ligada, o programa pede para abrir como administrador. Não precisa de login.
+
+Quem já usava o Servidor continua com o compartilhamento ligado (arquivo antigo com "servidor" no nome ou `config.ini` com tokens compartilhados). A escolha fica em `modo_servidor` no `config.ini`.
+
+O **driver usbip-win2 é só do Windows** e só é necessário para *usar* tokens. Para *compartilhar*, o Windows usa o usbipd-win. O Linux já traz o USB/IP no sistema (passo 2 do `instalar.sh`).
+
 ## Instalação
 
 **Windows:** rode `instalar.bat` e siga os passos 1 a 3.
@@ -19,22 +30,24 @@ A interface (Python + CustomTkinter) é a mesma nos dois sistemas.
 git clone https://github.com/nihause/justitoken.git
 cd justitoken
 ./instalar.sh        # passo 1 (Python/Tk + bibliotecas), 2 (motor usbip), 4 ou 5 (servidor/estação)
-./usb-servidor.sh    # ou ./usb-estacao.sh
+./justitoken.sh
 ```
 
 No Linux, as ações que exigem root (compartilhar, anexar, firewall) passam todas por um único script, `Fontes/scripts/justitoken-priv.sh`, que valida os argumentos. Por padrão o sistema pede a senha pelo `pkexec`. A opção 3 do `instalar.sh` instala esse script em `/usr/local/lib/justitoken/` e libera **só ele** no sudoers, para não pedir senha a cada ação.
 
 ## Uso
 
-1. **Servidor:** abra, libere o firewall (1 vez), atualize a lista e clique em *Compartilhar* no dispositivo. Anote o IP.
-2. **Estação:** digite o IP do servidor, *Buscar dispositivos*, *Anexar*.
-3. Fora da rede local: encaminhe a porta TCP **3240** (e **3241**, canal de controle) no roteador do servidor.
+1. **Computador com os tokens:** aba *Compartilhar token*, ative, libere o firewall (1 vez) e dê um **nome** a cada token no botão *✎ Nome* (ex.: "Token Rodrigo", "Token Clayton"). Não precisa clicar em *Compartilhar*.
+2. **Quem vai usar:** aba *Usar token*, IP do outro computador, *Buscar dispositivos* e **Usar**. O token é compartilhado sozinho nesse momento.
+3. Fora da rede local: encaminhe a porta TCP **3240** (e **3241**, canal de controle) no roteador do computador com os tokens.
+
+**Só aparelho com nome pode ser pedido.** Teclado, pendrive e o que estiver sem nome ficam privados e nem aparecem para os outros. Para retirar um token, apague o nome. A porta 3241 não tem senha: quem a alcançar consegue pedir os aparelhos nomeados, então só a abra para a internet se precisar. No Linux, rode o passo 3 do `instalar.sh` no computador com os tokens, senão o compartilhamento automático para pedindo a senha na tela dele.
 
 O **modo arquivos** (WebDAV, sem driver) serve só para pendrive/HD. No Windows monta uma letra de unidade; no Linux monta via GVFS (`gio mount`).
 
 ## Quem está usando cada dispositivo
 
-Servidor e Estações mostram o **usuário logado** (ex.: "NIHAUSE está usando o dispositivo"). A Estação informa o login ao Servidor pela porta 3241. Precisa dos dois na versão 3.2.0 ou mais nova; com uma versão antiga de um dos lados, continua aparecendo o IP. A porta 3241 não tem senha: se ela estiver aberta para a internet, quem a alcançar vê esses logins.
+As duas abas mostram o **usuário logado**, desde que horas e quanto tempo de autorização falta (ex.: "NIHAUSE está usando o dispositivo • restam 42 min"). A Estação informa o login ao Servidor pela porta 3241. Precisa dos dois lados na versão 3.2.0 ou mais nova; com uma versão antiga de um dos lados, continua aparecendo o IP. A porta 3241 não tem senha: se ela estiver aberta para a internet, quem a alcançar vê esses logins.
 
 ## Códigos 2FA por atalho (Estação)
 
@@ -50,10 +63,9 @@ O botão **🔐 Códigos 2FA** abre os códigos TOTP do **advogado de contexto**
 
 | Sistema | Arquivo | Para quê |
 |---|---|---|
-| Windows | `JustiToken-Estacao-Windows.exe` | PC que usa o token |
-| Windows | `JustiToken-Servidor-Windows.exe` | PC com o token plugado |
+| Windows | `JustiToken-Windows.exe` | o programa (usar e compartilhar) |
 | Windows | `JustiToken-Windows-fontes.zip` | rodar pelo código-fonte |
-| Linux | `JustiToken-Linux.tar.gz` | Estação e Servidor (`./instalar.sh`) |
+| Linux | `JustiToken-Linux.tar.gz` | o mesmo programa, com instalador (`./instalar.sh`) |
 
 Ficam na página de *Releases* do GitHub. `Fontes/compilar.bat` gera todos em `Instaladores/Windows` e `Instaladores/Linux`.
 
@@ -67,15 +79,15 @@ O programa consulta a última **Release** do GitHub ao abrir, a cada 6 horas e p
 - Manualmente: `./atualizar.sh` ou `atualizar.bat` (`python Fontes/atualizador.py --verificar`; código de saída 10 = há versão nova).
 - Desligar a checagem automática: `verificar_atualizacao = false` no `config.ini`.
 
-**Quem tem uma versão anterior à 3.2.0** em `.exe` precisa baixar a 3.2.0 uma vez à mão; daí em diante atualiza sozinho.
+**Quem tem uma versão anterior à 3.3.0** em `.exe` precisa baixar a 3.3.0 uma vez à mão; daí em diante atualiza sozinho.
 
 ### Publicar uma versão
 
 Mude o arquivo `VERSION`, faça commit e envie a etiqueta correspondente:
 
 ```bash
-git tag v3.2.1
-git push origin main v3.2.1
+git tag v3.3.1
+git push origin main v3.3.1
 ```
 
 O GitHub testa em Linux e Windows, compila e publica a Release (`.github/workflows/versao.yml`). Sem Release publicada ninguém é avisado de atualização.

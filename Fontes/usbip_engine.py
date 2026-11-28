@@ -600,19 +600,55 @@ def limpar_nome_usuario(nome):
     return " ".join(texto.split())[:40]
 
 
-def anunciar_uso(servidor, busid, usuario, timeout=8):
-    """Conta ao SERVIDOR quem (usuario logado) esta usando este busid, para as
-    telas mostrarem o nome em vez do IP. Servidor antigo nao conhece o comando
-    e responde erro: segue tudo como antes. Retorna True se ele registrou."""
+def _comando_controle(servidor, texto, timeout=8):
+    """Manda uma linha pela porta 3241 e devolve a resposta, ou None."""
+    try:
+        with socket.create_connection((servidor, PORTA_CONTROLE), timeout=timeout) as s:
+            s.sendall((texto + "\n").encode("utf-8"))
+            return s.recv(512).decode("utf-8", "replace").strip()
+    except Exception:
+        return None
+
+
+def anunciar_uso(servidor, busid, usuario, restante=None, timeout=8):
+    """Conta ao SERVIDOR quem esta usando este busid e quantos segundos de
+    autorizacao ainda tem. Servidor antigo responde erro: nada muda.
+    Retorna True se o nome foi registrado."""
     usuario = limpar_nome_usuario(usuario)
     if not usuario:
         return False
-    try:
-        with socket.create_connection((servidor, PORTA_CONTROLE), timeout=timeout) as s:
-            s.sendall(f"USUARIO {busid} {usuario}\n".encode("utf-8"))
-            return s.recv(64).strip().upper() == b"OK"
-    except Exception:
-        return False
+    ok = _comando_controle(servidor, f"USUARIO {busid} {usuario}", timeout) == "OK"
+    if ok and restante is not None:
+        _comando_controle(servidor, f"PRAZO {busid} {max(0, int(restante))}", timeout)
+    return ok
+
+
+def avisar_liberado(servidor, busid):
+    """Esta estacao devolveu o dispositivo: o Servidor atualiza a tela na hora."""
+    return _comando_controle(servidor, f"LIBERADO {busid}") == "OK"
+
+
+def pedir_uso(servidor, busid, usuario="", timeout=90):
+    """Antes de anexar: pede ao SERVIDOR que compartilhe o dispositivo, se ainda
+    nao estiver. Retorna (ok, mensagem). Servidor sem esse comando (antigo) ou
+    sem canal de controle nao impede: o proprio attach dira o que houve."""
+    resp = _comando_controle(
+        servidor, f"PEDIR {busid} {limpar_nome_usuario(usuario)}".strip(), timeout)
+    if resp is None or resp == "OK" or resp == "ERRO comando invalido":
+        return True, ""
+    return False, resp[5:].strip() if resp.startswith("ERRO ") else resp
+
+
+def juntar_disponiveis(exportados, info):
+    """A lista do 'usbip list -r' so traz o que ja esta compartilhado; junta o
+    que o Servidor oferece para ser compartilhado quando alguem pedir."""
+    lista = list(exportados)
+    vistos = {d["busid"] for d in lista}
+    for busid, d in ((info or {}).get("dispositivos") or {}).items():
+        if d.get("disponivel") and not d.get("em_uso") and busid not in vistos:
+            lista.append({"busid": busid,
+                          "descricao": d.get("descricao") or "Dispositivo USB"})
+    return lista
 
 
 def pedir_forcar(servidor, busid, timeout=150):

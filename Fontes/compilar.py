@@ -6,8 +6,7 @@ compilar.py - Gera todos os instaladores, separados por sistema.
     python Fontes/compilar.py --so-pacotes (qualquer sistema: so os pacotes)
 
 Resultado (nomes iguais aos da Release no GitHub; o atualizador depende deles):
-    Instaladores/Windows/JustiToken-Estacao-Windows.exe
-    Instaladores/Windows/JustiToken-Servidor-Windows.exe
+    Instaladores/Windows/JustiToken-Windows.exe
     Instaladores/Windows/JustiToken-Windows-fontes.zip
     Instaladores/Linux/JustiToken-Linux.tar.gz
     Instaladores/SHA256SUMS.txt
@@ -32,14 +31,13 @@ RAIZ = os.path.dirname(FONTES)
 
 COMUNS = ["VERSION", "README.md", "config.example.ini"]
 SO_LINUX = ["instalar.sh", "atualizar.sh", "usb-estacao.sh", "usb-servidor.sh",
-            "usb-codigo.sh"]
+            "usb-codigo.sh", "justitoken.sh"]
 SO_WINDOWS = ["LEIA-ME.txt", "instalar.bat", "atualizar.bat", "usb-estacao.bat",
               "usb-estacao.vbs", "usb-servidor.bat", "usb-servidor.vbs"]
 CODIGO = ["Fontes/*.py", "Fontes/*.spec", "Fontes/requirements.txt",
           "Fontes/assets/icones/*.ico", "Fontes/scripts/*.sh"]
 
-EXES = {"usb-estacao.spec": ("usb-estacao.exe", "JustiToken-Estacao-Windows.exe"),
-        "usb-servidor.spec": ("usb-servidor.exe", "JustiToken-Servidor-Windows.exe")}
+SPEC, GERADO, FINAL = "justitoken.spec", "justitoken.exe", "JustiToken-Windows.exe"
 
 
 def versao():
@@ -93,12 +91,11 @@ def pacote_windows_fontes(destino):
 def compilar_exes(destino):
     # a compilacao acontece fora da pasta do projeto (Google Drive trava arquivos)
     with tempfile.TemporaryDirectory(prefix="justitoken_build_") as tmp:
-        for spec, (gerado, final) in EXES.items():
-            subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                            "--workpath", os.path.join(tmp, "work"),
-                            "--distpath", os.path.join(tmp, "dist"), spec],
-                           cwd=FONTES, check=True)
-            shutil.copyfile(os.path.join(tmp, "dist", gerado), os.path.join(destino, final))
+        subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+                        "--workpath", os.path.join(tmp, "work"),
+                        "--distpath", os.path.join(tmp, "dist"), SPEC],
+                       cwd=FONTES, check=True)
+        shutil.copyfile(os.path.join(tmp, "dist", GERADO), os.path.join(destino, FINAL))
 
 
 def somas(base):
