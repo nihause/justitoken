@@ -82,8 +82,12 @@ for modulo, classe in (("usb_servidor", "AppServidor"), ("usb_estacao", "AppEsta
                f"app.mainloop()")
     p = subprocess.run([sys.executable, "-c", roteiro], capture_output=True, text=True,
                        timeout=90)
-    conferir(f"janela do {classe} abre", "abriu" in p.stdout and "Traceback" not in p.stderr)
-    if "Traceback" in p.stderr:
+    # sem bandeja no ambiente (como aqui e no GNOME) o pystray reclama no stderr;
+    # o que nao pode haver e a janela nao abrir ou um erro na interface
+    ok = (p.returncode == 0 and "abriu" in p.stdout
+          and "Exception in Tkinter callback" not in p.stderr)
+    conferir(f"janela do {classe} abre", ok)
+    if not ok:
         print(p.stderr[-2000:])
 for modulo in ("usb_servidor.py", "usb_estacao.py"):
     r = subprocess.run([sys.executable, os.path.join(FONTES, modulo), "--autoteste"],

@@ -28,6 +28,9 @@ jobs:
       - run: python Fontes/tests/ci.py python Fontes/tests/test_atualizador.py
       - run: python Fontes/tests/ci.py python Fontes/tests/test_usuario.py
       - run: python Fontes/tests/ci.py xvfb-run -a python Fontes/tests/linux_real.py
+      - name: Diagnostico X11
+        if: always()
+        run: python Fontes/tests/ci.py xvfb-run -a bash -c 'python Fontes/tests/diag_x11.py; exit 1'
       - name: Pacote gerado abre depois de extraido
         run: |
           python Fontes/compilar.py --so-pacotes --saida /tmp/inst
